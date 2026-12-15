@@ -2,6 +2,20 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .throttled_auth_views import ThrottledTokenObtainPairView, ThrottledTokenRefreshView
+from .document_views import (
+    CertificationDetailView,
+    CertificationFileLinkView,
+    CertificationFileView,
+    CertificationListCreateView,
+    PersonnelDocumentDetailView,
+    PersonnelDocumentLinkView,
+    PersonnelDocumentListCreateView,
+    PersonnelPassportView,
+    QualificationDetailView,
+    QualificationFileLinkView,
+    QualificationFileView,
+    QualificationListCreateView,
+)
 from .views import (
     AssignRoleView,
     DepartmentBulkAddMembersView,
@@ -60,6 +74,66 @@ role_urlpatterns = role_router.urls + [
         "users/<uuid:user_id>/personnel/",
         UserPersonnelDetailView.as_view(),
         name="user-personnel-detail",
+    ),
+    path(
+        "users/<uuid:user_id>/qualifications/",
+        QualificationListCreateView.as_view(),
+        name="user-qualifications",
+    ),
+    path(
+        "users/<uuid:user_id>/qualifications/<uuid:qualification_id>/",
+        QualificationDetailView.as_view(),
+        name="user-qualification-detail",
+    ),
+    path(
+        "users/<uuid:user_id>/qualifications/<uuid:qualification_id>/file/",
+        QualificationFileView.as_view(),
+        name="user-qualification-file",
+    ),
+    path(
+        "users/<uuid:user_id>/qualifications/<uuid:qualification_id>/file/link/",
+        QualificationFileLinkView.as_view(),
+        name="user-qualification-file-link",
+    ),
+    path(
+        "users/<uuid:user_id>/certifications/",
+        CertificationListCreateView.as_view(),
+        name="user-certifications",
+    ),
+    path(
+        "users/<uuid:user_id>/certifications/<uuid:certification_id>/",
+        CertificationDetailView.as_view(),
+        name="user-certification-detail",
+    ),
+    path(
+        "users/<uuid:user_id>/certifications/<uuid:certification_id>/file/",
+        CertificationFileView.as_view(),
+        name="user-certification-file",
+    ),
+    path(
+        "users/<uuid:user_id>/certifications/<uuid:certification_id>/file/link/",
+        CertificationFileLinkView.as_view(),
+        name="user-certification-file-link",
+    ),
+    path(
+        "users/<uuid:user_id>/passport/",
+        PersonnelPassportView.as_view(),
+        name="user-passport",
+    ),
+    path(
+        "users/<uuid:user_id>/documents/",
+        PersonnelDocumentListCreateView.as_view(),
+        name="user-personnel-documents",
+    ),
+    path(
+        "users/<uuid:user_id>/documents/<uuid:document_id>/",
+        PersonnelDocumentDetailView.as_view(),
+        name="user-personnel-document-detail",
+    ),
+    path(
+        "users/<uuid:user_id>/documents/<uuid:document_id>/link/",
+        PersonnelDocumentLinkView.as_view(),
+        name="user-personnel-document-link",
     ),
     path("users/<uuid:user_id>/roles/", AssignRoleView.as_view(), name="user-role-assign"),
     path(

@@ -154,6 +154,13 @@ def paternity_not_eligible() -> str:
     )
 
 
+def annual_not_eligible() -> str:
+    return (
+        "Annual leave is available only to confirmed staff. "
+        "Ask HR to confirm your employment, or choose another leave type."
+    )
+
+
 def no_leave_balance(leave_type, year: int) -> str:
     return (
         f"No {leave_type_label(leave_type)} balance was found for {year}. "
@@ -324,6 +331,13 @@ def policy_carry_forward_expiry_requires_flag() -> str:
     return (
         "Carry-forward expiry months apply only when carry_forward is enabled. "
         "Enable carry_forward or clear carry_forward_expiry_months."
+    )
+
+
+def policy_annual_carry_forward_disabled() -> str:
+    return (
+        "Annual leave does not carry unused days into the next leave year. "
+        "Leave carry_forward off for Annual policies."
     )
 
 

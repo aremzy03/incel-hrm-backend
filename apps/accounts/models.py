@@ -1,8 +1,12 @@
+import os
 import uuid
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from django.utils import timezone
+
+from .storage import PersonnelDocumentStorage
 
 
 # ---------------------------------------------------------------------------
@@ -475,4 +479,162 @@ class MagicLinkToken(models.Model):
     @property
     def is_valid(self) -> bool:
         return self.consumed_at is None and not self.is_expired
+
+
+# ---------------------------------------------------------------------------
+# Staff profile documents
+# ---------------------------------------------------------------------------
+
+class PersonnelDocumentCategory(models.TextChoices):
+    PASSPORT = "PASSPORT", "Passport"
+    NYSC = "NYSC", "NYSC"
+    PROOF_OF_ADDRESS = "PROOF_OF_ADDRESS", "Proof of address"
+    NEXT_OF_KIN = "NEXT_OF_KIN", "Next of kin"
+
+
+def personnel_document_upload_to(instance, filename):
+    """Store the object under a UUID name. The original filename stays on the row."""
+    by_type = {
+        "application/pdf": ".pdf",
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }
+    ext = by_type.get(getattr(instance, "content_type", "") or "")
+    if not ext:
+        ext = os.path.splitext(filename or "")[1].lower()
+        if ext == ".jpeg":
+            ext = ".jpg"
+        if ext not in {".pdf", ".jpg", ".png", ".webp"}:
+            ext = ""
+    return f"{uuid.uuid4()}{ext}"
+
+
+class PersonnelDocument(models.Model):
+    """One passport, NYSC, proof-of-address, or next-of-kin file on a person."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    employee = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="personnel_documents",
+    )
+    category = models.CharField(max_length=16, choices=PersonnelDocumentCategory.choices)
+    file = models.FileField(
+        storage=PersonnelDocumentStorage(),
+        upload_to=personnel_document_upload_to,
+    )
+    original_filename = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=128)
+    size = models.PositiveIntegerField()
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="personnel_documents_uploaded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Personnel Document"
+        verbose_name_plural = "Personnel Documents"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["employee", "category", "created_at"]),
+        ]
+
+    def __str__(self):
+        return self.original_filename or str(self.id)
+
+
+class Qualification(models.Model):
+    """One qualification row. School is required on API save. The file is optional."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    employee = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="qualifications",
+    )
+    school = models.CharField(max_length=255, blank=True)
+    course = models.CharField(max_length=255, blank=True)
+    degree = models.CharField(max_length=100, blank=True)
+    grade = models.CharField(max_length=50, blank=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    file = models.FileField(
+        storage=PersonnelDocumentStorage(),
+        upload_to=personnel_document_upload_to,
+        blank=True,
+    )
+    original_filename = models.CharField(max_length=255, blank=True)
+    content_type = models.CharField(max_length=128, blank=True)
+    size = models.PositiveIntegerField(null=True, blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="qualification_files_uploaded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Qualification"
+        verbose_name_plural = "Qualifications"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["employee", "created_at"]),
+        ]
+
+    def __str__(self):
+        return self.school or self.course or str(self.id)
+
+
+class Certification(models.Model):
+    """One certification row. Institution is required on API save. The file is optional."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    employee = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="certifications",
+    )
+    institution = models.CharField(max_length=255, blank=True)
+    course = models.CharField(max_length=255, blank=True)
+    issuing_body = models.CharField(max_length=255, blank=True)
+    license_number = models.CharField(max_length=100, blank=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    file = models.FileField(
+        storage=PersonnelDocumentStorage(),
+        upload_to=personnel_document_upload_to,
+        blank=True,
+    )
+    original_filename = models.CharField(max_length=255, blank=True)
+    content_type = models.CharField(max_length=128, blank=True)
+    size = models.PositiveIntegerField(null=True, blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="certification_files_uploaded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Certification"
+        verbose_name_plural = "Certifications"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["employee", "created_at"]),
+        ]
+
+    def __str__(self):
+        return self.institution or self.course or str(self.id)
 

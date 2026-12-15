@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import Department, Role, RoleName, UserRole
+from apps.accounts.models import ConfirmationStatus, Department, Role, RoleName, UserRole
 from apps.leave.models import (
     AccrualMethod,
     AssignmentScopeType,
@@ -106,7 +106,10 @@ class AccrualJobTests(TestCase):
         )
         self.policy.refresh_from_db()
         self.employee = User.objects.create_user(
-            email="accrual-s4@test.com", password="testpass123"
+            email="accrual-s4@test.com",
+            password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
         )
         self.employee.department = self.dept
         self.employee.date_joined = timezone.make_aware(
@@ -138,21 +141,26 @@ class AccrualJobTests(TestCase):
         bal_2026 = LeaveBalance.objects.get(
             employee=self.employee, leave_type=self.annual, year=2026
         )
-        # 21 unused was 11; cap 5 carried + full 2026 entitlement (policy annual).
+        # Annual does not carry unused days, even when the policy flag is on.
         entitlement = Decimal(self.policy.annual_entitlement)
-        self.assertEqual(bal_2026.carried_forward_days, Decimal("5.00"))
-        self.assertEqual(bal_2026.allocated_days, entitlement + Decimal("5.00"))
-        self.assertEqual(bal_2026.carry_forward_expires_on, datetime.date(2026, 3, 31))
-        cf = LeaveBalanceTransaction.objects.filter(
-            leave_balance=bal_2026,
-            transaction_type=BalanceTransactionType.CARRY_FORWARD,
+        self.assertEqual(bal_2026.carried_forward_days, Decimal("0.00"))
+        self.assertEqual(bal_2026.allocated_days, entitlement)
+        self.assertIsNone(bal_2026.carry_forward_expires_on)
+        self.assertFalse(
+            LeaveBalanceTransaction.objects.filter(
+                leave_balance=bal_2026,
+                transaction_type=BalanceTransactionType.CARRY_FORWARD,
+            ).exists()
         )
-        self.assertEqual(cf.count(), 1)
         acc = LeaveBalanceTransaction.objects.filter(
             leave_balance=bal_2026,
             transaction_type=BalanceTransactionType.ACCRUAL,
         )
         self.assertEqual(acc.count(), 1)
+        prior = LeaveBalance.objects.get(
+            employee=self.employee, leave_type=self.annual, year=2025
+        )
+        self.assertEqual(prior.allocated_days, Decimal("10.00"))
 
     def test_idempotent_double_rollover(self):
         kwargs = dict(
@@ -171,7 +179,8 @@ class AccrualJobTests(TestCase):
             employee=self.employee, leave_type=self.annual, year=2026
         )
         entitlement = Decimal(self.policy.annual_entitlement)
-        self.assertEqual(bal.allocated_days, entitlement + Decimal("5.00"))
+        self.assertEqual(bal.allocated_days, entitlement)
+        self.assertEqual(bal.carried_forward_days, Decimal("0.00"))
         self.assertEqual(
             LeaveBalanceTransaction.objects.filter(
                 leave_balance=bal, transaction_type=BalanceTransactionType.ACCRUAL
@@ -182,7 +191,7 @@ class AccrualJobTests(TestCase):
             LeaveBalanceTransaction.objects.filter(
                 leave_balance=bal, transaction_type=BalanceTransactionType.CARRY_FORWARD
             ).count(),
-            1,
+            0,
         )
 
     def test_expiry_when_carry_forward_disabled(self):
@@ -250,10 +259,17 @@ class AccrualJobTests(TestCase):
         self.assertEqual(nxt.allocated_days, Decimal("30.00"))
 
     def test_proration_on_rollover(self):
-        LeavePolicy.objects.filter(pk=self.policy.pk).update(
+        # Annual uses the confirmation-month formula, not joiner proration.
+        # Sick leave still prorates from the hire date.
+        sick = LeaveType.objects.get(code=LeaveType.Code.SICK)
+        sick_policy = get_active_policy(sick)
+        LeavePolicy.objects.filter(pk=sick_policy.pk).update(
             prorate_new_joiners=True,
             carry_forward=False,
             annual_entitlement=21,
+            accrual_method=AccrualMethod.UPFRONT,
+            effective_from=datetime.date(2020, 1, 1),
+            effective_to=None,
         )
         joiner = User.objects.create_user(email="joiner-s4@test.com", password="x")
         joiner.date_joined = timezone.make_aware(datetime.datetime(2026, 7, 1, 8, 0, 0))
@@ -270,7 +286,7 @@ class AccrualJobTests(TestCase):
             dry_run=False,
         )
         expected = prorate_entitlement(21, datetime.date(2026, 7, 1), 2026, enabled=True)
-        bal = LeaveBalance.objects.get(employee=joiner, leave_type=self.annual, year=2026)
+        bal = LeaveBalance.objects.get(employee=joiner, leave_type=sick, year=2026)
         self.assertEqual(bal.allocated_days, expected)
 
     def test_carry_forward_expiry_job(self):

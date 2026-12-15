@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import (
+    ConfirmationStatus,
     Department,
     Role,
     RoleName,
@@ -93,6 +94,8 @@ class LeaveApiTests(APITestCase):
             email=email,
             password=self.password,
             department=department,
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
         )
         for role_name in roles:
             role, _ = Role.objects.get_or_create(name=role_name)

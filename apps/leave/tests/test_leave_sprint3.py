@@ -74,9 +74,11 @@ class LeaveSprint3AssignmentTests(APITestCase):
             "hr-s3@test.com", [RoleName.HR], self.hr_department
         )
         self.annual = LeaveType.objects.get(code=LeaveType.Code.ANNUAL)
-        self.default_policy = get_active_policy(self.annual)
-        self.assertIsNotNone(self.default_policy)
         self.today = timezone.localdate()
+        # Date-scoped lookup is the policy in force today. An undated lookup
+        # prefers the higher-version successor that starts next leave year.
+        self.default_policy = get_active_policy(self.annual, on_date=self.today)
+        self.assertIsNotNone(self.default_policy)
         self.assignments_url = reverse("leave-policy-assignment-list")
         self.resolution_url = reverse("leave-policy-resolution")
 

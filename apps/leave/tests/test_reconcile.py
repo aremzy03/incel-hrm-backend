@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import Department, Role, RoleName, UserRole
+from apps.accounts.models import ConfirmationStatus, Department, Role, RoleName, UserRole
 from apps.leave.models import (
     ApprovalAction,
     BalanceTransactionType,
@@ -79,6 +79,8 @@ class LeaveReconcileApiTests(APITestCase):
             email=email,
             password=self.password,
             department=department,
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
         )
         for role_name in roles:
             role, _ = Role.objects.get_or_create(name=role_name)
@@ -199,7 +201,7 @@ class LeaveReconcileApiTests(APITestCase):
         from apps.leave.models import LeavePolicyStatus
         from apps.leave.services import get_active_policy
 
-        policy = get_active_policy(self.leave_type)
+        policy = get_active_policy(self.leave_type, employee=self.employee)
         if policy is None:
             LeavePolicy.objects.create(
                 leave_type=self.leave_type,
