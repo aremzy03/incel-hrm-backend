@@ -36,6 +36,7 @@ from .services import (
     find_conflicting_assignments,
     get_eligible_relievers,
     reconcile_leave_request,
+    assert_annual_leave_allowed,
     reliever_required,
     resolved_policy_requires_attachment,
     validate_assignment_scope,
@@ -70,6 +71,7 @@ def _assert_leave_type_usable(leave_type, employee):
         raise serializers.ValidationError(
             {"leave_type": leave_messages.paternity_not_eligible()}
         )
+    assert_annual_leave_allowed(employee, leave_type)
 
 
 # ---------------------------------------------------------------------------
@@ -931,6 +933,17 @@ class LeavePolicySerializer(serializers.ModelSerializer):
         carry_forward = attrs.get(
             "carry_forward", instance.carry_forward if instance else False
         )
+        leave_type = attrs.get("leave_type")
+        if leave_type is None and instance is not None:
+            leave_type = instance.leave_type
+        if (
+            carry_forward
+            and leave_type is not None
+            and _leave_type_code(leave_type) == LeaveType.Code.ANNUAL
+        ):
+            raise serializers.ValidationError(
+                {"carry_forward": leave_messages.policy_annual_carry_forward_disabled()}
+            )
         expiry_months = attrs.get(
             "carry_forward_expiry_months",
             instance.carry_forward_expiry_months if instance else None,

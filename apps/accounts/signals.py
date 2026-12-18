@@ -1,17 +1,21 @@
 """Signal handlers for the accounts app."""
 
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils import timezone
 
 from .models import (
+    Certification,
     DepartmentMembership,
+    PersonnelDocument,
+    Qualification,
     Role,
     RoleName,
     User,
     UserRole,
     get_or_create_management_department,
 )
+from .personnel_files import delete_stored_personnel_file
 
 
 @receiver(post_save, sender=User)
@@ -27,20 +31,28 @@ def assign_employee_role_on_create(sender, instance, created, **kwargs):
 def create_leave_balances_on_user_create(sender, instance, created, **kwargs):
     """Create default leave balances for newly created users."""
     if created:
-        from apps.leave.models import LeaveBalance
-        from apps.leave.services import get_annual_entitlement, get_eligible_leave_types
+        from apps.leave.models import LeaveBalance, LeaveType
+        from apps.leave.services import (
+            get_annual_entitlement,
+            get_eligible_leave_types,
+            leave_year_for_date,
+            opening_annual_allocated_days,
+        )
 
-        year = timezone.now().year
+        today = timezone.localdate()
+        calendar_year = today.year
         for leave_type in get_eligible_leave_types(instance):
+            if (leave_type.code or "").upper() == LeaveType.Code.ANNUAL:
+                year = leave_year_for_date(today)
+                allocated = opening_annual_allocated_days(instance, leave_type, year)
+            else:
+                year = calendar_year
+                allocated = get_annual_entitlement(leave_type, employee=instance)
             LeaveBalance.objects.get_or_create(
                 employee=instance,
                 leave_type=leave_type,
                 year=year,
-                defaults={
-                    "allocated_days": get_annual_entitlement(
-                        leave_type, employee=instance
-                    )
-                },
+                defaults={"allocated_days": allocated},
             )
 
 
@@ -62,3 +74,21 @@ def add_line_manager_to_management_department(sender, instance, created, **kwarg
 
     mgmt = get_or_create_management_department()
     DepartmentMembership.objects.get_or_create(user=instance.user, department=mgmt)
+
+
+@receiver(post_delete, sender=PersonnelDocument)
+def delete_personnel_document_file(sender, instance, **kwargs):
+    """Remove the stored object when a profile document row is deleted."""
+    delete_stored_personnel_file(instance.file)
+
+
+@receiver(post_delete, sender=Qualification)
+def delete_qualification_file(sender, instance, **kwargs):
+    """Remove the stored object when a qualification row is deleted."""
+    delete_stored_personnel_file(instance.file)
+
+
+@receiver(post_delete, sender=Certification)
+def delete_certification_file(sender, instance, **kwargs):
+    """Remove the stored object when a certification row is deleted."""
+    delete_stored_personnel_file(instance.file)

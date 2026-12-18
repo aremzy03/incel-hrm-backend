@@ -6,20 +6,20 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import Department, Role, RoleName, UserRole
+from apps.accounts.models import ConfirmationStatus, Department, Role, RoleName, UserRole
 from apps.leave.models import (
     BalanceTransactionSource,
     BalanceTransactionType,
     LeaveBalance,
     LeaveBalanceTransaction,
     LeaveBlackoutPeriod,
-    LeavePolicy,
     LeaveRequest,
     LeaveRequestStatus,
     LeaveType,
 )
 from apps.leave.services import (
     forfeit_balances_on_termination,
+    get_active_policy,
     get_leave_settings,
     settle_balances_on_termination,
 )
@@ -51,7 +51,13 @@ class LeaveSprint7HrOpsTests(APITestCase):
         self.list_url = reverse("leave-request-list")
 
     def _create_user(self, email, roles, department=None):
-        user = User.objects.create_user(email=email, password=self.password, department=department)
+        user = User.objects.create_user(
+            email=email,
+            password=self.password,
+            department=department,
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
+        )
         for role_name in roles:
             role, _ = Role.objects.get_or_create(name=role_name)
             UserRole.objects.get_or_create(user=user, role=role)
@@ -151,9 +157,10 @@ class LeaveSprint7HrOpsTests(APITestCase):
 
     def test_encash_not_forfeit_when_policy_does_not_forfeit(self):
         this_year = datetime.date.today().year
-        policy = LeavePolicy.objects.filter(
-            leave_type=self.annual, status="ACTIVE"
-        ).order_by("-version").first()
+        policy = get_active_policy(
+            self.annual, on_date=timezone.localdate(), employee=self.employee
+        )
+        self.assertIsNotNone(policy)
         policy.forfeited_on_resignation = False
         policy.save(update_fields=["forfeited_on_resignation"])
         settings_row = get_leave_settings()

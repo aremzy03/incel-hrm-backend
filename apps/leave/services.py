@@ -18,6 +18,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.accounts.models import (
+    ConfirmationStatus,
     ContractType,
     Department,
     DepartmentMembership,
@@ -128,14 +129,91 @@ def _leave_type_code(leave_type) -> str:
     return (getattr(leave_type, "code", None) or "").upper()
 
 
+def annual_leave_allowed(employee) -> bool:
+    """Annual leave requires CONFIRMED status and a confirmation date.
+
+    PENDING, blank, NOT_APPLICABLE, and Confirmed with no date are blocked.
+    This does not use User.is_confirmed, which is true for Confirmed even when
+    the date is empty and is what loans still check.
+    """
+    if employee is None:
+        return False
+    status = getattr(employee, "confirmation_status", None)
+    confirmation_date = getattr(employee, "confirmation_date", None)
+    return status == ConfirmationStatus.CONFIRMED and confirmation_date is not None
+
+
+def assert_annual_leave_allowed(employee, leave_type) -> None:
+    """Reject Annual leave when the employee is not confirmed with a date."""
+    if leave_type is None:
+        return
+    if _leave_type_code(leave_type) != LeaveType.Code.ANNUAL:
+        return
+    if annual_leave_allowed(employee):
+        return
+    raise ValidationError({"leave_type": leave_messages.annual_not_eligible()})
+
+
+def confirmed_annual_days(confirmation_date, full_days, year_start, year_end) -> int:
+    """Whole Annual days for one leave year, from the confirmation month.
+
+    Monthly rate is full_days / 12, quantized to two decimal places, half up
+    (20 -> 1.67, 21 -> 1.75). Count every calendar month from the confirmation
+    month through the leave-year end, inclusive. The day inside the month does
+    not matter. A date on or before year_start, including any day in the
+    leave-year's first month, is 12 months. A date after year_end is 0.
+    The product rounds to the nearest whole day, half up.
+
+    At 20 days: 15 March is 10 months (16.70 -> 17), 23 June is 7 (11.69 -> 12),
+    23 July is 6 (10.02 -> 10), January is 12 (20.04 -> 20), 23 December is 1
+    (1.67 -> 2).
+    """
+    months = _confirmation_month_count(confirmation_date, year_start, year_end)
+    if months <= 0:
+        return 0
+    try:
+        full = Decimal(int(full_days))
+    except (TypeError, ValueError):
+        return 0
+    if full <= 0:
+        return 0
+    rate = (full / Decimal(12)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total = (rate * Decimal(months)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return int(total)
+
+
+def _confirmation_month_count(confirmation_date, year_start, year_end) -> int:
+    if confirmation_date is None or year_start is None or year_end is None:
+        return 0
+    if confirmation_date > year_end:
+        return 0
+    if confirmation_date <= year_start:
+        return 12
+    months = (
+        (year_end.year - confirmation_date.year) * 12
+        + (year_end.month - confirmation_date.month)
+        + 1
+    )
+    if months <= 0:
+        return 0
+    return min(months, 12)
+
+
 def get_eligible_leave_types(user):
-    """Return active leave types the user can apply for, based on gender."""
+    """Return active leave types this employee may request.
+
+    Gender rules hide maternity from men and paternity from women.
+    Annual leave is included only when confirmation_status is CONFIRMED and
+    confirmation_date is set. Other leave types are unchanged.
+    """
     qs = LeaveType.objects.filter(is_active=True)
     gender = getattr(user, "gender", None)
     if gender == "FEMALE":
         qs = qs.exclude(code=LeaveType.Code.PATERNITY)
     elif gender == "MALE":
         qs = qs.exclude(code=LeaveType.Code.MATERNITY)
+    if not annual_leave_allowed(user):
+        qs = qs.exclude(code=LeaveType.Code.ANNUAL)
     return qs
 
 
@@ -253,15 +331,17 @@ def get_leave_approval_stakeholders(employee) -> list:
 
 def ensure_leave_balance_record(employee, leave_type, year: int) -> LeaveBalance:
     """Create a balance row for the year when missing (e.g. backdated reconciliation)."""
-    on_date = datetime.date(year, 1, 1)
+    if _leave_type_code(leave_type) == LeaveType.Code.ANNUAL:
+        allocated = opening_annual_allocated_days(employee, leave_type, year)
+    else:
+        on_date = datetime.date(year, 1, 1)
+        allocated = get_annual_entitlement(leave_type, on_date=on_date, employee=employee)
     balance, _ = LeaveBalance.objects.get_or_create(
         employee=employee,
         leave_type=leave_type,
         year=year,
         defaults={
-            "allocated_days": get_annual_entitlement(
-                leave_type, on_date=on_date, employee=employee
-            ),
+            "allocated_days": allocated,
             "used_days": Decimal("0"),
             "pending_days": Decimal("0"),
         },
@@ -684,6 +764,129 @@ def leave_year_for_date(on_date: datetime.date, settings_row: Optional[LeaveSett
     if on_date >= start:
         return on_date.year
     return on_date.year - 1
+
+
+def leave_year_end_date(year: int, settings_row: Optional[LeaveSettings] = None) -> datetime.date:
+    """Last calendar day of the leave year that starts in *year*."""
+    return leave_year_start_date(year + 1, settings_row) - datetime.timedelta(days=1)
+
+
+def entitlement_for_confirmed_year(
+    employee,
+    leave_type,
+    confirmation_date,
+    year_start: datetime.date,
+    year_end: datetime.date,
+) -> int:
+    """Annual policy days for the leave year being credited.
+
+    A confirmation inside that year uses the policy in force on the confirmation
+    date (21, at 1.75 per month, until the next leave-year start). A confirmation
+    on or before the year start uses the policy in force on the year start, so
+    the year after the 21-day policy closes is the successor entitlement (20),
+    not the closed policy.
+    """
+    if (
+        confirmation_date
+        and confirmation_date > year_start
+        and confirmation_date <= year_end
+    ):
+        on_date = confirmation_date
+    else:
+        on_date = year_start
+    return get_annual_entitlement(leave_type, on_date=on_date, employee=employee)
+
+
+def opening_annual_allocated_days(employee, leave_type, year: int) -> int:
+    """Annual days for a new balance row. Unconfirmed staff get none."""
+    if not annual_leave_allowed(employee):
+        return 0
+    settings_row = get_leave_settings()
+    year_start = leave_year_start_date(year, settings_row)
+    year_end = leave_year_end_date(year, settings_row)
+    full_days = entitlement_for_confirmed_year(
+        employee,
+        leave_type,
+        employee.confirmation_date,
+        year_start,
+        year_end,
+    )
+    return confirmed_annual_days(
+        employee.confirmation_date, full_days, year_start, year_end
+    )
+
+
+def grant_annual_entitlement_on_confirmation(employee):
+    """Replace the current leave year's Annual allocation from the confirmation date.
+
+    Writes LeaveBalance and a ledger row only. Does not save User, so the
+    confirmation post_save signal does not recurse. Never lowers allocated_days
+    below used_days + pending_days. Does not top the balance up to a full year
+    later: a second call with the same date and the same result is a no-op.
+    """
+    if not annual_leave_allowed(employee):
+        return None
+    leave_type = (
+        LeaveType.objects.filter(code=LeaveType.Code.ANNUAL, is_active=True)
+        .order_by("display_order", "name")
+        .first()
+    )
+    if leave_type is None:
+        return None
+
+    as_of = timezone.localdate()
+    settings_row = get_leave_settings()
+    year = leave_year_for_date(as_of, settings_row)
+    year_start = leave_year_start_date(year, settings_row)
+    year_end = leave_year_end_date(year, settings_row)
+    full_days = entitlement_for_confirmed_year(
+        employee,
+        leave_type,
+        employee.confirmation_date,
+        year_start,
+        year_end,
+    )
+    target_days = confirmed_annual_days(
+        employee.confirmation_date, full_days, year_start, year_end
+    )
+    target_entitlement = quantize_leave_days(target_days)
+
+    balance, _ = LeaveBalance.objects.get_or_create(
+        employee=employee,
+        leave_type=leave_type,
+        year=year,
+        defaults={
+            "allocated_days": Decimal("0.00"),
+            "used_days": Decimal("0.00"),
+            "pending_days": Decimal("0.00"),
+        },
+    )
+    balance.refresh_from_db()
+    carried = _to_decimal(balance.carried_forward_days)
+    floor = _to_decimal(balance.used_days) + _to_decimal(balance.pending_days)
+    desired = target_entitlement + carried
+    if desired < floor:
+        desired = floor
+    desired = quantize_leave_days(desired)
+    delta = quantize_leave_days(desired - _to_decimal(balance.allocated_days))
+    if delta == 0:
+        return None
+
+    confirmation_iso = employee.confirmation_date.isoformat()
+    return record_balance_change(
+        employee=employee,
+        leave_type=leave_type,
+        year=year,
+        delta_allocated_days=delta,
+        transaction_type=BalanceTransactionType.ADJUST,
+        source=BalanceTransactionSource.HR_ADJUST,
+        reason=(
+            f"Annual entitlement set to {target_days} days from confirmation "
+            f"date {confirmation_iso}."
+        ),
+        allow_insufficient_balance=True,
+        effective_date=employee.confirmation_date,
+    )
 
 
 def reminder_lead_days(settings_row: Optional[LeaveSettings] = None) -> int:
@@ -1680,6 +1883,7 @@ def validate_reconcile_row(
         raise ValidationError({"leave_type": leave_messages.maternity_not_eligible()})
     if _leave_type_code(leave_type) == LeaveType.Code.PATERNITY and getattr(employee, "gender", None) != "MALE":
         raise ValidationError({"leave_type": leave_messages.paternity_not_eligible()})
+    assert_annual_leave_allowed(employee, leave_type)
 
     validate_backdating_for_reconcile(leave_type, start_date, employee=employee)
 
@@ -2487,6 +2691,53 @@ def _active_employees():
     return User.objects.filter(is_active=True)
 
 
+def _annual_confirmation_cap(employee, policy, year: int) -> Decimal:
+    """Year cap for Annual accrual. Zero when the employee is not annual-eligible.
+
+    Uses the policy entitlement for this leave year, not accrue_for_year and not
+    a later top-up to the full year. Confirmation on or before the year start
+    yields the full entitlement (20.04 rounds to 20). A later confirmation date
+    yields the rounded month figure.
+    """
+    if not annual_leave_allowed(employee):
+        return Decimal("0.00")
+    settings_row = get_leave_settings()
+    year_start = leave_year_start_date(year, settings_row)
+    year_end = leave_year_end_date(year, settings_row)
+    full_days = getattr(policy, "annual_entitlement", 0) or 0
+    return quantize_leave_days(
+        confirmed_annual_days(
+            getattr(employee, "confirmation_date", None),
+            full_days,
+            year_start,
+            year_end,
+        )
+    )
+
+
+def _limit_annual_accrual_amount(employee, leave_type, policy, year, amount) -> Decimal:
+    """Clip an Annual interval credit to the confirmation cap and remaining room.
+
+    Non-Annual amounts are returned unchanged. Unconfirmed staff get no Annual credit.
+    """
+    amount = quantize_leave_days(amount)
+    if _leave_type_code(leave_type) != LeaveType.Code.ANNUAL:
+        return amount
+    cap = _annual_confirmation_cap(employee, policy, year)
+    if cap <= 0 or amount <= 0:
+        return Decimal("0.00")
+    balance = LeaveBalance.objects.filter(
+        employee=employee, leave_type=leave_type, year=year
+    ).first()
+    already = Decimal("0.00")
+    if balance is not None:
+        already = _to_decimal(balance.allocated_days) - _to_decimal(
+            balance.carried_forward_days
+        )
+    room = max(quantize_leave_days(cap - already), Decimal("0.00"))
+    return min(amount, room)
+
+
 def preview_or_run_accrual(
     *,
     as_of: Optional[datetime.date] = None,
@@ -2559,6 +2810,13 @@ def preview_or_run_accrual(
                     prorate_new_joiners=policy.prorate_new_joiners,
                     accrual_rate=policy.accrual_rate,
                 )
+                is_annual = _leave_type_code(leave_type) == LeaveType.Code.ANNUAL
+                if is_annual:
+                    # Cap is the confirmation-month figure, not the full accrue_for_year
+                    # top-up. Annual never carries unused days forward.
+                    cap = _annual_confirmation_cap(employee, policy, target_year)
+                    year_amount = cap
+                    jan_credit = min(quantize_leave_days(jan_credit), cap)
 
                 prior = LeaveBalance.objects.filter(
                     employee=employee, leave_type=leave_type, year=prior_year
@@ -2566,11 +2824,12 @@ def preview_or_run_accrual(
                 unused = _unused_days(prior) if prior else Decimal("0.00")
                 carried = apply_carry_forward(
                     unused,
-                    allowed=prior_policy.carry_forward,
+                    allowed=bool(prior_policy.carry_forward) and not is_annual,
                     max_days=prior_policy.carry_forward_max_days,
                 )
                 expire_unused = Decimal("0.00")
-                if prior and not prior_policy.carry_forward and unused > 0:
+                # Annual never carries, so unused days expire even if the flag is still on.
+                if prior and unused > 0 and (is_annual or not prior_policy.carry_forward):
                     expire_unused = unused
                 expires_on = (
                     carry_forward_expiry_date(target_year, prior_policy.carry_forward_expiry_months)
@@ -2635,6 +2894,9 @@ def preview_or_run_accrual(
                     prorate_new_joiners=policy.prorate_new_joiners,
                     accrual_rate=policy.accrual_rate,
                 )
+                amount = _limit_annual_accrual_amount(
+                    employee, leave_type, policy, target_year, amount
+                )
                 if amount <= 0:
                     continue
                 _note(
@@ -2673,6 +2935,9 @@ def preview_or_run_accrual(
                     join_date=hire,
                     prorate_new_joiners=policy.prorate_new_joiners,
                     accrual_rate=policy.accrual_rate,
+                )
+                amount = _limit_annual_accrual_amount(
+                    employee, leave_type, policy, target_year, amount
                 )
                 if amount <= 0:
                     continue
@@ -2713,6 +2978,9 @@ def preview_or_run_accrual(
                     join_date=hire,
                     prorate_new_joiners=policy.prorate_new_joiners,
                     accrual_rate=policy.accrual_rate,
+                )
+                amount = _limit_annual_accrual_amount(
+                    employee, leave_type, policy, target_year, amount
                 )
                 if amount <= 0:
                     continue
@@ -2789,14 +3057,19 @@ def preview_or_run_accrual(
 def _credit_accrual(employee, leave_type, policy, year, amount, idempotency_key, reason: str):
     if amount <= 0:
         return None
-    cap = accrue_for_year(
-        policy.annual_entitlement,
-        method=policy.accrual_method,
-        join_date=employee_hire_date(employee),
-        year=year,
-        prorate_new_joiners=policy.prorate_new_joiners,
-        accrual_rate=policy.accrual_rate,
-    )
+    if _leave_type_code(leave_type) == LeaveType.Code.ANNUAL:
+        cap = _annual_confirmation_cap(employee, policy, year)
+        if cap <= 0:
+            return None
+    else:
+        cap = accrue_for_year(
+            policy.annual_entitlement,
+            method=policy.accrual_method,
+            join_date=employee_hire_date(employee),
+            year=year,
+            prorate_new_joiners=policy.prorate_new_joiners,
+            accrual_rate=policy.accrual_rate,
+        )
     balance, _ = LeaveBalance.objects.get_or_create(
         employee=employee,
         leave_type=leave_type,

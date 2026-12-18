@@ -103,15 +103,23 @@ class UserPersonnelDetailTests(APITestCase):
         self.assertGreaterEqual(resp.data["completeness_score"], before)
 
     def test_hr_can_patch_other_user(self):
+        self.bob.qualification_school = "Legacy School"
+        self.bob.qualification_degree = "B.Sc."
+        self.bob.save(update_fields=["qualification_school", "qualification_degree", "updated_at"])
         self.client.force_authenticate(user=self.hr)
         resp = self.client.patch(
             self._url(self.bob.id),
-            {"job_role": "Engineer", "qualification_school": "UNILAG", "qualification_degree": "B.Sc."},
+            {"job_role": "Engineer", "qualification_school": "UNILAG", "qualification_degree": "M.Sc."},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK, msg=resp.data)
         self.assertEqual(resp.data["job_role"], "Engineer")
-        self.assertEqual(resp.data["qualification_school"], "UNILAG")
+        self.assertEqual(resp.data["qualification_school"], "Legacy School")
+        self.assertEqual(resp.data["qualification_degree"], "B.Sc.")
+        self.bob.refresh_from_db()
+        self.assertEqual(self.bob.job_role, "Engineer")
+        self.assertEqual(self.bob.qualification_school, "Legacy School")
+        self.assertEqual(self.bob.qualification_degree, "B.Sc.")
 
     def test_length_of_service_when_employment_set(self):
         self.client.force_authenticate(user=self.hr)

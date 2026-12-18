@@ -100,6 +100,7 @@ from . import messages as leave_messages
 from .services import (
     apply_policy_snapshot,
     archive_leave_policy,
+    assert_annual_leave_allowed,
     clone_leave_policy,
     deduct_leave_balance,
     get_eligible_leave_types,
@@ -1239,6 +1240,8 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
                 {"status": leave_messages.submit_not_draft(leave_request.status)}
             )
 
+        assert_annual_leave_allowed(leave_request.employee, leave_request.leave_type)
+
         plan = plan_leave_submission(leave_request.employee, leave_request.leave_type)
         first_status = plan["first_status"]
         skip_hr_stage = plan["skip_hr_stage"]
@@ -1681,6 +1684,8 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
             leave_request,
             prevent_self_approval=get_leave_settings().prevent_self_approval,
         )
+
+        assert_annual_leave_allowed(leave_request.employee, leave_request.leave_type)
 
         prev_status = leave_request.status
         next_status = next_status_from_snapshot(leave_request)

@@ -9,7 +9,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from rest_framework.test import APIRequestFactory
 
-from apps.accounts.models import Department, Role, RoleName, UserRole
+from apps.accounts.models import ConfirmationStatus, Department, Role, RoleName, UserRole
 from apps.leave.models import LeaveBalance, LeaveRequest, LeaveRequestStatus, LeaveType
 from apps.leave.serializers import LeaveRequestCreateSerializer
 
@@ -25,6 +25,8 @@ class LeaveRequestSameDaySerializerTests(TestCase):
             email="seedserializer@example.com",
             password="x",
             department=self.department,
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
         )
         role, _ = Role.objects.get_or_create(name=RoleName.EMPLOYEE)
         UserRole.objects.get_or_create(user=self.user, role=role)
@@ -66,6 +68,8 @@ class SeedLeaveReportFromCsvCommandTests(TestCase):
             email="seedcmd@example.com",
             password="x",
             department=self.department,
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
         )
         role, _ = Role.objects.get_or_create(name=RoleName.EMPLOYEE)
         UserRole.objects.get_or_create(user=self.user, role=role)

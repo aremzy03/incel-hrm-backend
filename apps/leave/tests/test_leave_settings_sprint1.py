@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import Department, Role, RoleName, UserRole
+from apps.accounts.models import ConfirmationStatus, Department, Role, RoleName, UserRole
 from apps.leave.models import (
     LeaveBalance,
     LeavePolicy,
@@ -43,7 +43,13 @@ class LeaveSettingsSprint1Tests(APITestCase):
         self.policies_url = reverse("leave-policy-list")
 
     def _create_user(self, email, roles, department=None):
-        user = User.objects.create_user(email=email, password=self.password, department=department)
+        user = User.objects.create_user(
+            email=email,
+            password=self.password,
+            department=department,
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
+        )
         for role_name in roles:
             role, _ = Role.objects.get_or_create(name=role_name)
             UserRole.objects.get_or_create(user=user, role=role)
@@ -52,10 +58,16 @@ class LeaveSettingsSprint1Tests(APITestCase):
     def test_seed_gives_every_leave_type_an_active_policy(self):
         for leave_type in LeaveType.objects.all():
             self.assertTrue(leave_type.code)
-            policy = get_active_policy(leave_type)
+            policy = get_active_policy(leave_type, on_date=timezone.localdate())
             self.assertIsNotNone(policy, leave_type.name)
             self.assertEqual(policy.status, LeavePolicyStatus.ACTIVE)
-            self.assertEqual(policy.annual_entitlement, leave_type.default_days)
+            if leave_type.code == LeaveType.Code.ANNUAL:
+                # The policy in force today is still 21. default_days is already 20,
+                # and the successor that starts next leave year is 20.
+                self.assertEqual(policy.annual_entitlement, 21)
+                self.assertEqual(leave_type.default_days, 20)
+            else:
+                self.assertEqual(policy.annual_entitlement, leave_type.default_days)
 
     def test_employee_can_list_types_but_cannot_write(self):
         self.client.force_authenticate(user=self.employee)
@@ -181,12 +193,19 @@ class LeaveSettingsSprint1Tests(APITestCase):
         self.assertEqual(archive.data["status"], LeavePolicyStatus.ARCHIVED)
 
     def test_policy_entitlement_used_for_new_balances(self):
-        policy = get_active_policy(self.annual)
-        policy.annual_entitlement = 18
+        policy = get_active_policy(self.annual, on_date=timezone.localdate())
         # ORM update of ACTIVE is allowed for this unit assertion of resolver/allocation.
-        LeavePolicy.objects.filter(pk=policy.pk).update(annual_entitlement=18)
+        # effective_from must cover the leave-year start so a confirmed employee
+        # receives this entitlement rather than LeaveType.default_days.
+        LeavePolicy.objects.filter(pk=policy.pk).update(
+            annual_entitlement=18,
+            effective_from=datetime.date(2020, 1, 1),
+        )
         policy.refresh_from_db()
-        self.assertEqual(get_annual_entitlement(self.annual), 18)
+        self.assertEqual(
+            get_annual_entitlement(self.annual, on_date=timezone.localdate()),
+            18,
+        )
 
         new_user = self._create_user("alloc-s1@test.com", [RoleName.EMPLOYEE], self.department)
         balance = LeaveBalance.objects.get(

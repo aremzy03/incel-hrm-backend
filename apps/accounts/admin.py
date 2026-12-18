@@ -1,7 +1,18 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import Department, MagicLinkToken, Role, Team, Unit, User, UserRole
+from .models import (
+    Certification,
+    Department,
+    MagicLinkToken,
+    PersonnelDocument,
+    Qualification,
+    Role,
+    Team,
+    Unit,
+    User,
+    UserRole,
+)
 
 
 @admin.register(User)
@@ -99,6 +110,35 @@ class UnitAdmin(admin.ModelAdmin):
 class TeamAdmin(admin.ModelAdmin):
     list_display = ("name", "unit", "team_lead", "created_at")
     search_fields = ("name", "unit__name", "unit__department__name", "team_lead__email")
+    readonly_fields = ("id", "created_at", "updated_at")
+
+
+@admin.register(PersonnelDocument)
+class PersonnelDocumentAdmin(admin.ModelAdmin):
+    list_display = (
+        "original_filename",
+        "category",
+        "employee",
+        "size",
+        "uploaded_by",
+        "created_at",
+    )
+    list_filter = ("category", "content_type")
+    search_fields = ("original_filename", "employee__email", "uploaded_by__email")
+    readonly_fields = ("id", "created_at", "updated_at", "size", "content_type")
+
+
+@admin.register(Qualification)
+class QualificationAdmin(admin.ModelAdmin):
+    list_display = ("school", "course", "degree", "employee", "created_at")
+    search_fields = ("school", "course", "degree", "employee__email")
+    readonly_fields = ("id", "created_at", "updated_at")
+
+
+@admin.register(Certification)
+class CertificationAdmin(admin.ModelAdmin):
+    list_display = ("institution", "course", "license_number", "employee", "created_at")
+    search_fields = ("institution", "course", "license_number", "employee__email")
     readonly_fields = ("id", "created_at", "updated_at")
 
 

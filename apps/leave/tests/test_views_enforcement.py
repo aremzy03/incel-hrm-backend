@@ -17,7 +17,15 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.accounts.models import Department, Role, RoleName, Team, Unit, UserRole
+from apps.accounts.models import (
+    ConfirmationStatus,
+    Department,
+    Role,
+    RoleName,
+    Team,
+    Unit,
+    UserRole,
+)
 from apps.leave.models import (
     LeaveApprovalLog,
     LeaveBalance,
@@ -46,7 +54,12 @@ def make_role(name):
 
 
 def make_user(email, *, roles=None, department=None, is_staff=False):
-    user = User.objects.create_user(email=email, password="testpass123")
+    user = User.objects.create_user(
+        email=email,
+        password="testpass123",
+        confirmation_status=ConfirmationStatus.CONFIRMED,
+        confirmation_date=datetime.date(2020, 1, 1),
+    )
     user.is_staff = is_staff
     if department is not None:
         user.department = department
@@ -867,6 +880,8 @@ class LeaveRequestCreateTests(TestCase):
         self.female_emp = User.objects.create_user(
             email="female@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             date_of_birth=datetime.date(1990, 1, 1),
@@ -874,6 +889,8 @@ class LeaveRequestCreateTests(TestCase):
         self.male_emp = User.objects.create_user(
             email="male@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="MALE",
             department=self.dept,
             date_of_birth=datetime.date(1990, 1, 1),
@@ -881,6 +898,8 @@ class LeaveRequestCreateTests(TestCase):
         self.other_emp = User.objects.create_user(
             email="other@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             date_of_birth=datetime.date(1990, 1, 1),
@@ -888,6 +907,8 @@ class LeaveRequestCreateTests(TestCase):
         self.cover_same_dept = User.objects.create_user(
             email="cover_same@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             date_of_birth=datetime.date(1990, 1, 1),
@@ -895,6 +916,8 @@ class LeaveRequestCreateTests(TestCase):
         self.cover_other_dept = User.objects.create_user(
             email="cover_other@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.other_dept,
             date_of_birth=datetime.date(1990, 1, 1),
@@ -1026,6 +1049,8 @@ class LeaveRequestCreateTests(TestCase):
         another_in_unit_a = get_user_model().objects.create_user(
             email="unit_a_other@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             unit=unit_a,
@@ -1078,6 +1103,8 @@ class LeaveRequestCreateTests(TestCase):
         another_in_team_1 = get_user_model().objects.create_user(
             email="team_1_other@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             unit=unit,
@@ -1163,6 +1190,8 @@ class LeaveRequestRelieverTests(TestCase):
         self.applicant = User.objects.create_user(
             email="applicant@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             unit=self.unit,
@@ -1172,6 +1201,8 @@ class LeaveRequestRelieverTests(TestCase):
         self.same_team_cover = User.objects.create_user(
             email="same_team_cover@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             unit=self.unit,
@@ -1181,6 +1212,8 @@ class LeaveRequestRelieverTests(TestCase):
         self.other_team_cover = User.objects.create_user(
             email="other_team_cover@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=self.dept,
             unit=self.unit,
@@ -1202,6 +1235,8 @@ class LeaveRequestRelieverTests(TestCase):
         self.other_dept_user = User.objects.create_user(
             email="other_dept_reliever@test.com",
             password="testpass123",
+            confirmation_status=ConfirmationStatus.CONFIRMED,
+            confirmation_date=datetime.date(2020, 1, 1),
             gender="FEMALE",
             department=make_department("Other Dept"),
             date_of_birth=datetime.date(1990, 1, 1),

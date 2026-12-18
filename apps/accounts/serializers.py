@@ -465,7 +465,13 @@ class UserPersonnelReadSerializer(serializers.ModelSerializer):
 
 
 class UserPersonnelWriteSerializer(serializers.ModelSerializer):
-    """Writable personnel fields (including `email` as official/login). `completeness_score` is server-computed."""
+    """Writable personnel fields (including `email` as official/login). `completeness_score` is server-computed.
+
+    Qualification and certification columns on User are not written here. The
+    personnel form may still send them; they are ignored. New saves go to the
+    qualification and certification row APIs. The columns stay on the model
+    and on the read payload for rollback.
+    """
 
     department = serializers.PrimaryKeyRelatedField(
         queryset=Department.objects.all(),
@@ -516,18 +522,6 @@ class UserPersonnelWriteSerializer(serializers.ModelSerializer):
             "landmark_of_permanent_address",
             "residential_address",
             "permanent_address",
-            "qualification_school",
-            "qualification_course",
-            "qualification_degree",
-            "qualification_grade",
-            "qualification_start_date",
-            "qualification_end_date",
-            "certification_institution",
-            "certification_course",
-            "certification_issuing_body",
-            "certification_license_number",
-            "certification_start_date",
-            "certification_end_date",
             "next_of_kin_title",
             "next_of_kin_first_name",
             "next_of_kin_last_name",
@@ -606,6 +600,29 @@ class UserPersonnelHRWriteSerializer(UserPersonnelWriteSerializer):
             "confirmation_status",
             "confirmation_date",
         )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        instance = self.instance
+        status = attrs.get(
+            "confirmation_status",
+            getattr(instance, "confirmation_status", None) if instance is not None else None,
+        )
+        if "confirmation_date" in attrs:
+            confirmation_date = attrs.get("confirmation_date")
+        elif instance is not None:
+            confirmation_date = instance.confirmation_date
+        else:
+            confirmation_date = None
+        if status == ConfirmationStatus.CONFIRMED and not confirmation_date:
+            raise serializers.ValidationError(
+                {
+                    "confirmation_date": (
+                        "A confirmation date is required when confirmation status is Confirmed."
+                    )
+                }
+            )
+        return attrs
 
 
 class UserDepartmentUpdateSerializer(serializers.Serializer):
